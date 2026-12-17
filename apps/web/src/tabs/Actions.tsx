@@ -139,7 +139,72 @@ function NewAction({ asset, assets, onDone }: { asset: AssetSummary; assets: Ass
   );
 }
 
-function Detail({ asset, action, onChange }: { asset: AssetSummary; action: Action; onChange: () => void }) {
+function ActionTerms({ action, assets }: { action: Action; assets: AssetSummary[] }) {
+  const p = action.params ?? {};
+  const str = (k: string) => (typeof p[k] === "string" || typeof p[k] === "number" ? String(p[k]) : undefined);
+  const rows: Array<{ label: string; value: React.ReactNode }> = [];
+
+  if (action.type === "dividend") {
+    const rate = str("ratePerUnit");
+    if (rate) rows.push({ label: "Rate per unit", value: <span className="num">{rate}</span> });
+    const payAssetId = str("payAsset");
+    const payAssetCode =
+      action.result?.flowAsset.code ?? assets.find((a) => a.id === payAssetId)?.code ?? payAssetId;
+    if (payAssetCode) rows.push({ label: "Pay asset", value: <span className="num">{payAssetCode}</span> });
+    const payer = str("payer");
+    if (payer) rows.push({ label: "Paying agent", value: <Addr value={payer} /> });
+  } else {
+    const num = str("num");
+    const den = str("den");
+    if (num && den) {
+      rows.push({
+        label: action.type === "split" ? "Split ratio" : "Redemption ratio",
+        value: <span className="num">{action.type === "split" ? `${num} for ${den}` : `${num} of ${den}`}</span>,
+      });
+    }
+  }
+
+  const rounding = str("rounding");
+  if (rounding) rows.push({ label: "Rounding", value: rounding });
+
+  const windowTo = str("windowTo");
+  rows.push({
+    label: "Execution window",
+    value: windowTo ? `${when(action.recordTime)} – ${when(windowTo)}` : `From ${when(action.recordTime)} (open-ended)`,
+  });
+
+  const excluded = Array.isArray(p.exclude)
+    ? p.exclude.filter((x): x is string => typeof x === "string" && x.length > 0)
+    : Array.isArray(p.excluded)
+      ? p.excluded.filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [];
+  if (excluded.length > 0) {
+    rows.push({
+      label: "Excluded addresses",
+      value: (
+        <span className="flex flex-wrap gap-2">
+          {excluded.map((addr) => (
+            <Addr key={addr} value={addr} />
+          ))}
+        </span>
+      ),
+    });
+  }
+
+  if (rows.length === 0) return null;
+  return (
+    <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-4 gap-y-1.5 rounded border border-line bg-surface p-3 text-[13px]">
+      {rows.map((r) => (
+        <div key={r.label} className="contents">
+          <dt className="text-muted">{r.label}</dt>
+          <dd>{r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Detail({ asset, assets, action, onChange }: { asset: AssetSummary; assets: AssetSummary[]; action: Action; onChange: () => void }) {
   const { busy, error, run } = useAction();
   const res = action.result;
   return (
@@ -164,6 +229,7 @@ function Detail({ asset, action, onChange }: { asset: AssetSummary; action: Acti
           Reconcile again
         </Button>
       </div>
+      <ActionTerms action={action} assets={assets} />
       {error && <ErrorNote message={error} />}
       {action.state === "scheduled" && (
         <Notice>
@@ -319,7 +385,7 @@ export function Actions({ asset, assets, onChange }: { asset: AssetSummary; asse
           </table>
         </TableWrap>
       )}
-      {current && <Detail asset={asset} action={current} onChange={() => refresh(current.id)} />}
+      {current && <Detail asset={asset} assets={assets} action={current} onChange={() => refresh(current.id)} />}
     </div>
   );
 }
