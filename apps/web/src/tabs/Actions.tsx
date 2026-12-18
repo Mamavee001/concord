@@ -79,16 +79,43 @@ export function validateNewAction(input: {
   return errors;
 }
 
-function NewAction({ asset, assets, onDone }: { asset: AssetSummary; assets: AssetSummary[]; onDone: (id: number) => void }) {
-  const [type, setType] = useState<Action["type"]>("dividend");
-  const [label, setLabel] = useState("");
-  const [record, setRecord] = useState("");
-  const [until, setUntil] = useState("");
-  const [rate, setRate] = useState("");
-  const [payAsset, setPayAsset] = useState(asset.id);
-  const [payer, setPayer] = useState("");
-  const [num, setNum] = useState("2");
-  const [den, setDen] = useState("1");
+function isoToLocal(iso: string | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function NewAction({
+  asset,
+  assets,
+  initial,
+  onDone,
+  onCancel,
+}: {
+  asset: AssetSummary;
+  assets: AssetSummary[];
+  initial?: Action;
+  onDone: (id: number) => void;
+  onCancel?: () => void;
+}) {
+  const params = initial?.params ?? {};
+  const [type, setType] = useState<Action["type"]>(initial?.type ?? "dividend");
+  const [label, setLabel] = useState(initial?.label ?? "");
+  const [record, setRecord] = useState(isoToLocal(initial?.recordTime));
+  const [until, setUntil] = useState(isoToLocal(typeof params.windowTo === "string" ? params.windowTo : undefined));
+  const [rate, setRate] = useState(
+    typeof params.ratePerUnit === "string" || typeof params.ratePerUnit === "number" ? String(params.ratePerUnit) : "",
+  );
+  const [payAsset, setPayAsset] = useState(typeof params.payAsset === "string" ? params.payAsset : asset.id);
+  const [payer, setPayer] = useState(typeof params.payer === "string" ? params.payer : "");
+  const [num, setNum] = useState(
+    typeof params.num === "string" || typeof params.num === "number" ? String(params.num) : "2",
+  );
+  const [den, setDen] = useState(
+    typeof params.den === "string" || typeof params.den === "number" ? String(params.den) : "1",
+  );
   const [fieldErrors, setFieldErrors] = useState<NewActionErrors>({});
   const { busy, error, run } = useAction();
   return (
@@ -112,8 +139,13 @@ function NewAction({ asset, assets, onDone }: { asset: AssetSummary; assets: Ass
             body.num = num;
             body.den = den;
           }
-          const created = await api<Action>(`/assets/${asset.id}/actions`, { method: "POST", body });
-          onDone(created.id);
+          if (initial) {
+            const updated = await api<Action>(`/actions/${initial.id}`, { method: "PATCH", body });
+            onDone(updated.id ?? initial.id);
+          } else {
+            const created = await api<Action>(`/assets/${asset.id}/actions`, { method: "POST", body });
+            onDone(created.id);
+          }
         });
       }}
     >
@@ -148,18 +180,35 @@ function NewAction({ asset, assets, onDone }: { asset: AssetSummary; assets: Ass
           </select>
         </Field>
         <Field label="Record time" hint={`Holdings at this instant set the entitlement. ${LOCAL_TIME_HINT}`}>
-          <input type="datetime-local" value={record} onChange={(e) => setRecord(e.target.value)} className={inputClass} required />
+          <input
+            type="datetime-local"
+            value={record}
+            onChange={(e) => setRecord(e.target.value)}
+            className={inputClass}
+            required
+          />
           {fieldErrors.record && <p className="text-xs text-bad">{fieldErrors.record}</p>}
         </Field>
         <Field label="Execution window ends" hint="Optional. Open-ended when empty.">
-          <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} className={inputClass} />
+          <input
+            type="datetime-local"
+            value={until}
+            onChange={(e) => setUntil(e.target.value)}
+            className={inputClass}
+          />
           {fieldErrors.until && <p className="text-xs text-bad">{fieldErrors.until}</p>}
         </Field>
       </div>
       {type === "dividend" ? (
         <div className="grid gap-4 md:grid-cols-3">
           <Field label="Rate per unit" hint="Pay-asset units per whole unit held.">
-            <input value={rate} onChange={(e) => setRate(e.target.value)} inputMode="decimal" className={`${inputClass} num`} required />
+            <input
+              value={rate}
+              onChange={(e) => setRate(e.target.value)}
+              inputMode="decimal"
+              className={`${inputClass} num`}
+              required
+            />
             {fieldErrors.rate && <p className="text-xs text-bad">{fieldErrors.rate}</p>}
           </Field>
           <Field label="Paid in" hint="A watched asset on the same network. The same asset means paid in kind.">
@@ -173,7 +222,12 @@ function NewAction({ asset, assets, onDone }: { asset: AssetSummary; assets: Ass
             </select>
           </Field>
           <Field label="Paying agent address" hint="Empty counts mints of the pay asset.">
-            <input value={payer} onChange={(e) => setPayer(e.target.value)} className={`${inputClass} num`} spellCheck={false} />
+            <input
+              value={payer}
+              onChange={(e) => setPayer(e.target.value)}
+              className={`${inputClass} num`}
+              spellCheck={false}
+            />
             {fieldErrors.payer && <p className="text-xs text-bad">{fieldErrors.payer}</p>}
           </Field>
         </div>
@@ -183,11 +237,23 @@ function NewAction({ asset, assets, onDone }: { asset: AssetSummary; assets: Ass
             label={type === "split" ? "New units" : "Units redeemed"}
             hint={type === "split" ? "2 for 1 is new 2, old 1." : "1 of 1 redeems in full."}
           >
-            <input value={num} onChange={(e) => setNum(e.target.value)} inputMode="numeric" className={`${inputClass} num`} required />
+            <input
+              value={num}
+              onChange={(e) => setNum(e.target.value)}
+              inputMode="numeric"
+              className={`${inputClass} num`}
+              required
+            />
             {fieldErrors.num && <p className="text-xs text-bad">{fieldErrors.num}</p>}
           </Field>
           <Field label={type === "split" ? "Old units" : "Out of"}>
-            <input value={den} onChange={(e) => setDen(e.target.value)} inputMode="numeric" className={`${inputClass} num`} required />
+            <input
+              value={den}
+              onChange={(e) => setDen(e.target.value)}
+              inputMode="numeric"
+              className={`${inputClass} num`}
+              required
+            />
             {fieldErrors.den && <p className="text-xs text-bad">{fieldErrors.den}</p>}
           </Field>
         </div>
@@ -196,17 +262,103 @@ function NewAction({ asset, assets, onDone }: { asset: AssetSummary; assets: Ass
         <input value={label} onChange={(e) => setLabel(e.target.value)} className={inputClass} />
       </Field>
       {error && <ErrorNote message={error} />}
-      <div>
+      <div className="flex gap-2">
         <Button variant="primary" busy={busy} type="submit">
-          Snapshot and reconcile
+          {initial ? "Save and reconcile" : "Snapshot and reconcile"}
         </Button>
+        {onCancel && (
+          <Button type="button" onClick={onCancel}>
+            Cancel
+          </Button>
+        )}
       </div>
     </form>
   );
 }
 
-function Detail({ asset, action, onChange }: { asset: AssetSummary; action: Action; onChange: () => void }) {
+function ActionTerms({ action, assets }: { action: Action; assets: AssetSummary[] }) {
+  const p = action.params ?? {};
+  const str = (k: string) => (typeof p[k] === "string" || typeof p[k] === "number" ? String(p[k]) : undefined);
+  const rows: Array<{ label: string; value: React.ReactNode }> = [];
+
+  if (action.type === "dividend") {
+    const rate = str("ratePerUnit");
+    if (rate) rows.push({ label: "Rate per unit", value: <span className="num">{rate}</span> });
+    const payAssetId = str("payAsset");
+    const payAssetCode = action.result?.flowAsset.code ?? assets.find((a) => a.id === payAssetId)?.code ?? payAssetId;
+    if (payAssetCode) rows.push({ label: "Pay asset", value: <span className="num">{payAssetCode}</span> });
+    const payer = str("payer");
+    if (payer) rows.push({ label: "Paying agent", value: <Addr value={payer} /> });
+  } else {
+    const num = str("num");
+    const den = str("den");
+    if (num && den) {
+      rows.push({
+        label: action.type === "split" ? "Split ratio" : "Redemption ratio",
+        value: <span className="num">{action.type === "split" ? `${num} for ${den}` : `${num} of ${den}`}</span>,
+      });
+    }
+  }
+
+  const rounding = str("rounding");
+  if (rounding) rows.push({ label: "Rounding", value: rounding });
+
+  const windowTo = str("windowTo");
+  rows.push({
+    label: "Execution window",
+    value: windowTo ? `${when(action.recordTime)} – ${when(windowTo)}` : `From ${when(action.recordTime)} (open-ended)`,
+  });
+
+  const excluded = Array.isArray(p.exclude)
+    ? p.exclude.filter((x): x is string => typeof x === "string" && x.length > 0)
+    : Array.isArray(p.excluded)
+      ? p.excluded.filter((x): x is string => typeof x === "string" && x.length > 0)
+      : [];
+  if (excluded.length > 0) {
+    rows.push({
+      label: "Excluded addresses",
+      value: (
+        <span className="flex flex-wrap gap-2">
+          {excluded.map((addr) => (
+            <Addr key={addr} value={addr} />
+          ))}
+        </span>
+      ),
+    });
+  }
+
+  if (rows.length === 0) return null;
+  return (
+    <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-4 gap-y-1.5 rounded border border-line bg-surface p-3 text-[13px]">
+      {rows.map((r) => (
+        <div key={r.label} className="contents">
+          <dt className="text-muted">{r.label}</dt>
+          <dd>{r.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function Detail({
+  asset,
+  assets,
+  action,
+  onChange,
+  onDeleted,
+}: {
+  asset: AssetSummary;
+  assets: AssetSummary[];
+  action: Action;
+  onChange: () => void;
+  onDeleted: () => void;
+}) {
   const { busy, error, run } = useAction();
+  const remove = useAction();
+  const [editing, setEditing] = useState(false);
+  const [changedNote, setChangedNote] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
+  const [confirm, setConfirm] = useState("");
   const res = action.result;
   return (
     <div className="flex flex-col gap-6">
@@ -215,22 +367,106 @@ function Detail({ asset, action, onChange }: { asset: AssetSummary; action: Acti
           <h3 className="text-base font-semibold">{action.label}</h3>
           <p className="text-[13px] text-muted">
             Record {when(action.recordTime)}
-            {action.snapshot ? `, snapshot at ledger ${action.snapshot.ledger} with ${action.snapshot.holderCount} holders` : ""}
+            {action.snapshot
+              ? `, snapshot at ledger ${action.snapshot.ledger} with ${action.snapshot.holderCount} holders`
+              : ""}
           </p>
         </div>
-        <Button
-          busy={busy}
-          onClick={() =>
-            void run(async () => {
-              await api(`/actions/${action.id}/reconcile`, { method: "POST" });
-              onChange();
-            })
-          }
-        >
-          Reconcile again
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            busy={busy}
+            onClick={() =>
+              void run(async () => {
+                await api(`/actions/${action.id}/reconcile`, { method: "POST" });
+                onChange();
+              })
+            }
+          >
+            Reconcile again
+          </Button>
+          <Button
+            type="button"
+            onClick={() => {
+              setEditing((v) => !v);
+              setDeleting(false);
+              setChangedNote(undefined);
+            }}
+          >
+            {editing ? "Cancel edit" : "Edit"}
+          </Button>
+          <Button
+            variant="danger"
+            type="button"
+            onClick={() => {
+              setDeleting((v) => !v);
+              setEditing(false);
+              setConfirm("");
+            }}
+          >
+            Delete
+          </Button>
+        </div>
       </div>
+      <ActionTerms action={action} assets={assets} />
       {error && <ErrorNote message={error} />}
+      {changedNote && <Notice>{changedNote}</Notice>}
+      {editing && (
+        <NewAction
+          key={action.id}
+          asset={asset}
+          assets={assets}
+          initial={action}
+          onCancel={() => setEditing(false)}
+          onDone={() => {
+            setEditing(false);
+            setChangedNote("Corporate action changed, re-snapshotted, and reconciled.");
+            onChange();
+          }}
+        />
+      )}
+      {deleting && (
+        <form
+          className="flex max-w-md flex-col gap-3 rounded border border-line bg-surface p-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void remove.run(async () => {
+              await api(`/actions/${action.id}`, { method: "DELETE" });
+              setDeleting(false);
+              setConfirm("");
+              onDeleted();
+            });
+          }}
+        >
+          <p className="text-[13px] text-muted">
+            Deleting this corporate action removes its snapshot, reconciliation results, and any sign-offs on its
+            breaks. It cannot be undone.
+          </p>
+          <Field label={`Type "${action.label}" to confirm`}>
+            <input
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              className={inputClass}
+              autoFocus
+              required
+            />
+          </Field>
+          {remove.error && <ErrorNote message={remove.error} />}
+          <div className="flex gap-2">
+            <Button variant="danger" busy={remove.busy} type="submit" disabled={confirm !== action.label}>
+              Delete action
+            </Button>
+            <Button
+              type="button"
+              onClick={() => {
+                setDeleting(false);
+                setConfirm("");
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
       {action.state === "scheduled" && (
         <Notice>
           The indexed chain has not reached the record time yet. Concord takes the snapshot and reconciles this action
@@ -250,7 +486,11 @@ function Detail({ asset, action, onChange }: { asset: AssetSummary; action: Acti
                 value: <Units value={res.summary.difference} signed />,
                 ...(res.summary.difference === "0" ? {} : { tone: "bad" as const }),
               },
-              { label: "Open breaks", value: action.openBreaks, tone: action.openBreaks ? ("bad" as const) : ("ok" as const) },
+              {
+                label: "Open breaks",
+                value: action.openBreaks,
+                tone: action.openBreaks ? ("bad" as const) : ("ok" as const),
+              },
             ]}
           />
           {res.breaks.length > 0 && (
@@ -318,7 +558,15 @@ function Detail({ asset, action, onChange }: { asset: AssetSummary; action: Acti
   );
 }
 
-export function Actions({ asset, assets, onChange }: { asset: AssetSummary; assets: AssetSummary[]; onChange: () => void }) {
+export function Actions({
+  asset,
+  assets,
+  onChange,
+}: {
+  asset: AssetSummary;
+  assets: AssetSummary[];
+  onChange: () => void;
+}) {
   const list = useLoad(() => api<Action[]>(`/assets/${asset.id}/actions`), [asset.id]);
   const [selected, setSelected] = useState<number | undefined>();
   const [creating, setCreating] = useState(false);
@@ -385,7 +633,18 @@ export function Actions({ asset, assets, onChange }: { asset: AssetSummary; asse
           </table>
         </TableWrap>
       )}
-      {current && <Detail asset={asset} action={current} onChange={() => refresh(current.id)} />}
+      {current && (
+        <Detail
+          asset={asset}
+          assets={assets}
+          action={current}
+          onChange={() => refresh(current.id)}
+          onDeleted={() => {
+            setSelected(undefined);
+            refresh();
+          }}
+        />
+      )}
     </div>
   );
 }
